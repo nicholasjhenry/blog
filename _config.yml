@@ -34,7 +34,8 @@ exclude:
   # Repo-specific
   - tmp/
   - README.md
-  - CLAUDE.local.md
+  - CLAUDE.md
+  - AGENTS.md
 defaults:
   - scope:
       path: ""
