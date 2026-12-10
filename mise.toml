@@ -31,13 +31,13 @@ description = "Mirror main, without its private paths, to the public repo's main
 run = '''
 set -eu
 
-# blog-src is private. The public repo holds main's tree without the submodules, the agent
-# files, and the drafts. Each mirror commit's only parent is the public repo's previous
-# commit, so no private history is pushed.
+# blog-src is private. The public repo holds main's tree without its submodules and without
+# the paths .publishignore matches, read from main with .gitignore syntax. Each mirror
+# commit's only parent is the public repo's previous commit, so no private history is pushed.
 source=main
 remote=public
 branch=main
-private_paths=".gitmodules .agents .claude CLAUDE.md AGENTS.md CLAUDE.local.md _drafts"
+ignore_file=.publishignore
 
 if ! git remote get-url "$remote" >/dev/null 2>&1; then
   echo "Add the public repo as the $remote remote: git remote add $remote <url>" >&2
@@ -52,7 +52,13 @@ git read-tree "$source"
 git ls-files --stage | awk '$1 == "160000" { print $4 }' | while read -r path; do
   git rm -q --cached -- "$path"
 done
-git rm -r -q --cached --ignore-unmatch -- $private_paths
+if ! git show "$source:$ignore_file" > "$work/ignore" 2>/dev/null; then
+  echo "$source holds no $ignore_file. Commit one listing the private paths before publishing." >&2
+  exit 1
+fi
+git ls-files -z --cached --ignored --exclude-from="$work/ignore" | while IFS= read -r -d '' path; do
+  git rm -q --cached -- "$path"
+done
 tree=$(git write-tree)
 
 git fetch -q "$remote" "$branch" 2>/dev/null || true
