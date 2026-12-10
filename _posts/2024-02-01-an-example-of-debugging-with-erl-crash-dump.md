@@ -1,5 +1,6 @@
 ---
 title: "Debugging with erl_crash.dump: A Practical Example from the Field"
+canonical_url: https://nicholasjhenry.medium.com/debugging-with-erl-crash-dump-a-practical-example-from-the-field-14216f24eefe
 ---
 
 ![Banner]({{ '/assets/posts/2024-02-01-an-example-of-debugging-with-erl-crash-dump/erl_crash_banner.webp' | relative_url }})
