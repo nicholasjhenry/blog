@@ -63,7 +63,7 @@ echo "Published $source at $(git rev-parse --short "$source") to $branch as $(gi
 '''
 
 [tasks.new]
-description = "Create a dated draft in _drafts from a title"
+description = "Create an undated draft in _drafts from a title"
 usage = 'arg "[title]" help="Headline for the post; prompted for if omitted"'
 run = '''
 title="$usage_title"
@@ -79,7 +79,7 @@ fi
 slug=$(printf '%s' "$title" \
   | tr '[:upper:]' '[:lower:]' \
   | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')
-file="_drafts/$(date +%F)-${slug}.md"
+file="_drafts/${slug}.md"
 
 if [ -e "$file" ]; then
   echo "$file already exists." >&2
