@@ -27,14 +27,22 @@ description = "Remove the built site and the incremental cache"
 run = "rm -rf _site .jekyll-cache"
 
 [tasks.publish]
-description = "Merge main into the publish branch without its submodules, and push it; GitHub Pages builds from publish"
+description = "Mirror main, without its private paths, to the public repo's main; GitHub Pages builds the public repo"
 run = '''
 set -eu
 
-# GitHub's Pages build checks out submodules and cannot fetch a private one, so the
-# publish branch carries main's tree minus .gitmodules and every submodule entry.
+# blog-src is private. The public repo holds main's tree without the submodules, the agent
+# files, and the drafts. Each mirror commit's only parent is the public repo's previous
+# commit, so no private history is pushed.
 source=main
-branch=publish
+remote=public
+branch=main
+private_paths=".gitmodules .agents .claude CLAUDE.md AGENTS.md CLAUDE.local.md _drafts"
+
+if ! git remote get-url "$remote" >/dev/null 2>&1; then
+  echo "Add the public repo as the $remote remote: git remote add $remote <url>" >&2
+  exit 1
+fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -44,22 +52,22 @@ git read-tree "$source"
 git ls-files --stage | awk '$1 == "160000" { print $4 }' | while read -r path; do
   git rm -q --cached -- "$path"
 done
-git rm -q --cached --ignore-unmatch -- .gitmodules
+git rm -r -q --cached --ignore-unmatch -- $private_paths
 tree=$(git write-tree)
 
-git fetch -q origin "$branch" 2>/dev/null || true
-parent=$(git rev-parse -q --verify "refs/remotes/origin/$branch" || true)
+git fetch -q "$remote" "$branch" 2>/dev/null || true
+parent=$(git rev-parse -q --verify "refs/remotes/$remote/$branch" || true)
 
 if [ -n "$parent" ] && [ "$(git rev-parse "$parent^{tree}")" = "$tree" ]; then
-  echo "$branch already holds $source at $(git rev-parse --short "$source")."
+  echo "$remote already holds $source at $(git rev-parse --short "$source")."
   exit 0
 fi
 
-commit=$(git commit-tree "$tree" ${parent:+-p "$parent"} -p "$source" \
-  -m "Publish $source at $(git rev-parse --short "$source")")
-git update-ref "refs/heads/$branch" "$commit"
-git push -q origin "$branch"
-echo "Published $source at $(git rev-parse --short "$source") to $branch as $(git rev-parse --short "$commit")."
+commit=$(git commit-tree "$tree" ${parent:+-p "$parent"} \
+  -m "Publish $(git rev-parse --short "$source")")
+git push -q "$remote" "$commit:refs/heads/$branch"
+git fetch -q "$remote" "$branch"
+echo "Published $source at $(git rev-parse --short "$source") to $remote/$branch as $(git rev-parse --short "$commit")."
 '''
 
 [tasks.new]
