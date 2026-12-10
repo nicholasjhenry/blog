@@ -26,6 +26,42 @@ run = "bundle exec jekyll build"
 description = "Remove the built site and the incremental cache"
 run = "rm -rf _site .jekyll-cache"
 
+[tasks.publish]
+description = "Merge main into the publish branch without its submodules, and push it; GitHub Pages builds from publish"
+run = '''
+set -eu
+
+# GitHub's Pages build checks out submodules and cannot fetch a private one, so the
+# publish branch carries main's tree minus .gitmodules and every submodule entry.
+source=main
+branch=publish
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+export GIT_INDEX_FILE="$work/index"
+
+git read-tree "$source"
+git ls-files --stage | awk '$1 == "160000" { print $4 }' | while read -r path; do
+  git rm -q --cached -- "$path"
+done
+git rm -q --cached --ignore-unmatch -- .gitmodules
+tree=$(git write-tree)
+
+git fetch -q origin "$branch" 2>/dev/null || true
+parent=$(git rev-parse -q --verify "refs/remotes/origin/$branch" || true)
+
+if [ -n "$parent" ] && [ "$(git rev-parse "$parent^{tree}")" = "$tree" ]; then
+  echo "$branch already holds $source at $(git rev-parse --short "$source")."
+  exit 0
+fi
+
+commit=$(git commit-tree "$tree" ${parent:+-p "$parent"} -p "$source" \
+  -m "Publish $source at $(git rev-parse --short "$source")")
+git update-ref "refs/heads/$branch" "$commit"
+git push -q origin "$branch"
+echo "Published $source at $(git rev-parse --short "$source") to $branch as $(git rev-parse --short "$commit")."
+'''
+
 [tasks.new]
 description = "Create a dated draft in _drafts from a title"
 usage = 'arg "[title]" help="Headline for the post; prompted for if omitted"'
