@@ -27,17 +27,21 @@ description = "Remove the built site and the incremental cache"
 run = "rm -rf _site .jekyll-cache"
 
 [tasks.publish]
-description = "Mirror main, without its private paths, to the public repo's main; GitHub Pages builds the public repo"
+description = "Replay main's new commits, without their private paths, onto the public repo's main; GitHub Pages builds the public repo"
+usage = 'flag "--backfill" help="Replay all of main from its first commit and replace the public history, with a force-push"'
 run = '''
 set -eu
 
-# blog-src is private. The public repo holds main's tree without its submodules and without
-# the paths .publishignore matches, read from main with .gitignore syntax. Each mirror
-# commit's only parent is the public repo's previous commit, so no private history is pushed.
+# blog-src is private. Each commit on main's first-parent line is replayed onto the public
+# repo with its own message, author, and dates. Its tree loses the submodule entries and the
+# paths .publishignore matches, read from main with .gitignore syntax. A commit that changes
+# no public path is skipped. Each public commit names its source in a Source: trailer, and
+# the next run replays the commits after the last one named. No private history is pushed.
 source=main
 remote=public
 branch=main
 ignore_file=.publishignore
+backfill="${usage_backfill:-false}"
 
 if ! git remote get-url "$remote" >/dev/null 2>&1; then
   echo "Add the public repo as the $remote remote: git remote add $remote <url>" >&2
@@ -46,34 +50,84 @@ fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-export GIT_INDEX_FILE="$work/index"
 
-git read-tree "$source"
-git ls-files --stage | awk '$1 == "160000" { print $4 }' | while read -r path; do
-  git rm -q --cached -- "$path"
-done
 if ! git show "$source:$ignore_file" > "$work/ignore" 2>/dev/null; then
   echo "$source holds no $ignore_file. Commit one listing the private paths before publishing." >&2
   exit 1
 fi
-git ls-files -z --cached --ignored --exclude-from="$work/ignore" | while IFS= read -r -d '' path; do
-  git rm -q --cached -- "$path"
-done
-tree=$(git write-tree)
 
 git fetch -q "$remote" "$branch" 2>/dev/null || true
-parent=$(git rev-parse -q --verify "refs/remotes/$remote/$branch" || true)
+public_tip=$(git rev-parse -q --verify "refs/remotes/$remote/$branch" || true)
 
-if [ -n "$parent" ] && [ "$(git rev-parse "$parent^{tree}")" = "$tree" ]; then
-  echo "$remote already holds $source at $(git rev-parse --short "$source")."
+if [ "$backfill" = "true" ]; then
+  parent=""
+  commits=$(git rev-list --reverse --first-parent "$source")
+else
+  parent="$public_tip"
+  last=""
+  if [ -n "$parent" ]; then
+    last=$(git log -1 --format='%(trailers:key=Source,valueonly)' "$parent" | head -1 | tr -d '[:space:]')
+    if [ -z "$last" ]; then
+      echo "$remote/$branch names no Source commit. Run: mise run publish --backfill" >&2
+      exit 1
+    fi
+    if ! git merge-base --is-ancestor "$last" "$source"; then
+      echo "$source no longer holds $last, the last commit published. Run: mise run publish --backfill" >&2
+      exit 1
+    fi
+    commits=$(git rev-list --reverse --first-parent "$last..$source")
+  else
+    commits=$(git rev-list --reverse --first-parent "$source")
+  fi
+fi
+
+empty_tree=$(git hash-object -t tree /dev/null)
+replayed=0
+skipped=0
+export GIT_INDEX_FILE="$work/index"
+
+for commit in $commits; do
+  rm -f "$GIT_INDEX_FILE"
+  git read-tree "$commit"
+  # Removes from the temporary index only, so no check against the working tree applies.
+  git ls-files --stage | awk '$1 == "160000" { print $4 }' | git update-index --force-remove --stdin
+  git ls-files -z --cached --ignored --exclude-from="$work/ignore" | git update-index -z --force-remove --stdin
+  tree=$(git write-tree)
+
+  if [ -n "$parent" ] && [ "$(git rev-parse "$parent^{tree}")" = "$tree" ]; then
+    skipped=$((skipped + 1))
+    continue
+  fi
+  if [ -z "$parent" ] && [ "$tree" = "$empty_tree" ]; then
+    skipped=$((skipped + 1))
+    continue
+  fi
+
+  git log -1 --format=%B "$commit" | git interpret-trailers --trailer "Source: $commit" > "$work/message"
+  parent=$(
+    GIT_AUTHOR_NAME=$(git log -1 --format=%an "$commit") \
+    GIT_AUTHOR_EMAIL=$(git log -1 --format=%ae "$commit") \
+    GIT_AUTHOR_DATE=$(git log -1 --format=%aI "$commit") \
+    GIT_COMMITTER_NAME=$(git log -1 --format=%cn "$commit") \
+    GIT_COMMITTER_EMAIL=$(git log -1 --format=%ce "$commit") \
+    GIT_COMMITTER_DATE=$(git log -1 --format=%cI "$commit") \
+    git commit-tree "$tree" ${parent:+-p "$parent"} -F "$work/message"
+  )
+  replayed=$((replayed + 1))
+done
+
+if [ "$replayed" = 0 ] && [ "$backfill" != "true" ]; then
+  echo "$remote already holds $source at $(git rev-parse --short "$source") ($skipped commits with no public change)."
   exit 0
 fi
 
-commit=$(git commit-tree "$tree" ${parent:+-p "$parent"} \
-  -m "Publish $(git rev-parse --short "$source")")
-git push -q "$remote" "$commit:refs/heads/$branch"
+if [ "$backfill" = "true" ]; then
+  git push -q --force-with-lease="$branch:${public_tip}" "$remote" "$parent:refs/heads/$branch"
+else
+  git push -q "$remote" "$parent:refs/heads/$branch"
+fi
 git fetch -q "$remote" "$branch"
-echo "Published $source at $(git rev-parse --short "$source") to $remote/$branch as $(git rev-parse --short "$commit")."
+echo "Published $source at $(git rev-parse --short "$source") to $remote/$branch: $replayed commits replayed, $skipped skipped."
 '''
 
 [tasks.new]
