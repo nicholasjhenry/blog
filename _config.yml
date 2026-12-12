@@ -36,6 +36,7 @@ exclude:
   - README.md
   - CLAUDE.md
   - AGENTS.md
+  - third_party/
 defaults:
   - scope:
       path: ""
