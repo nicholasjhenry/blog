@@ -1,5 +1,6 @@
 ---
 title: dbg/1 adds a new reason to use with more often
+ai_generated: true
 ---
 
 ![Banner]({{ '/assets/posts/2026-12-10-dbg-with-chains/banner.png' | relative_url }})
